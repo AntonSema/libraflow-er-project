@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Parse Mermaid erDiagram (er-model.mmd) and render Crow's Foot ER diagram to SVG and PNG."""
 
 import re
