@@ -28,8 +28,6 @@ erDiagram
         int birth_year "Рік народження"
         string country "Країна"
     }
-    BOOK_AUTHOR {
-    }
     GENRE {
         string name "Назва жанру"
         string description "Опис жанру"
@@ -61,8 +59,7 @@ erDiagram
     PUBLISHER ||--o{ BOOK : "publishes"
     BOOK ||--|{ BOOK_COPY : "has physical copy"
     BRANCH ||--o{ BOOK_COPY : "stores"
-    BOOK ||--o{ BOOK_AUTHOR : "has"
-    AUTHOR ||--o{ BOOK_AUTHOR : "writes"
+    BOOK }|--|{ AUTHOR : "written by"
     BOOK }o--o{ GENRE : "categorized as"
     READER ||--o{ LOAN : "borrows via"
     BOOK_COPY ||--o{ LOAN : "issued in"
