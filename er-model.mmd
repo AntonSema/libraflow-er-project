@@ -15,10 +15,13 @@ erDiagram
         int publication_year "Рік видання"
         string language "Мова"
         int page_count "Кількість сторінок"
+    }
+    BOOK_COPY {
         string inventory_code "Інвентарний номер"
         enum condition "Стан примірника"
         string shelf_location "Полиця зберігання"
         enum status "Статус доступності"
+        date acquired_at "Дата надходження"
     }
     AUTHOR {
         string full_name "ПІБ автора"
@@ -56,11 +59,12 @@ erDiagram
     }
 
     PUBLISHER ||--o{ BOOK : "publishes"
-    BRANCH ||--o{ BOOK : "stores"
+    BOOK ||--|{ BOOK_COPY : "has physical copy"
+    BRANCH ||--o{ BOOK_COPY : "stores"
     BOOK ||--o{ BOOK_AUTHOR : "has"
     AUTHOR ||--o{ BOOK_AUTHOR : "writes"
     BOOK }o--o{ GENRE : "categorized as"
     READER ||--o{ LOAN : "borrows via"
-    BOOK ||--o{ LOAN : "issued in"
+    BOOK_COPY ||--o{ LOAN : "issued in"
     READER ||--o{ RESERVATION : "places"
     BOOK ||--o{ RESERVATION : "reserved via"
