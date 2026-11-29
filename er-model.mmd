@@ -1,0 +1,66 @@
+erDiagram
+    PUBLISHER {
+        string name "Назва видавництва"
+        string city "Місто"
+        string website "Вебсайт"
+    }
+    BRANCH {
+        string name "Назва філії"
+        string address "Адреса"
+        string opening_hours "Години роботи"
+    }
+    BOOK {
+        string title "Назва видання"
+        string isbn "Міжнародний стандартний номер"
+        int publication_year "Рік видання"
+        string language "Мова"
+        int page_count "Кількість сторінок"
+        string inventory_code "Інвентарний номер"
+        enum condition "Стан примірника"
+        string shelf_location "Полиця зберігання"
+        enum status "Статус доступності"
+    }
+    AUTHOR {
+        string full_name "ПІБ автора"
+        int birth_year "Рік народження"
+        string country "Країна"
+    }
+    BOOK_AUTHOR {
+    }
+    GENRE {
+        string name "Назва жанру"
+        string description "Опис жанру"
+    }
+    READER {
+        string full_name "ПІБ читача"
+        string email "Електронна пошта"
+        string phone "Телефон"
+        date registered_at "Дата реєстрації"
+        enum membership_status "Статус членства"
+        string plan_name "Назва тарифу"
+        int max_active_loans "Ліміт активних видач"
+        int loan_duration_days "Термін видачі у днях"
+    }
+    LOAN {
+        datetime borrowed_at "Дата видачі"
+        date due_date "Гранична дата повернення"
+        datetime returned_at "Фактична дата повернення"
+        int renewal_count "Кількість продовжень"
+        decimal fine_amount "Сума пені"
+    }
+    RESERVATION {
+        datetime requested_at "Час створення броні"
+        datetime expires_at "Час завершення броні"
+        enum status "Статус бронювання"
+        int queue_position "Позиція у черзі"
+    }
+
+    PUBLISHER ||--o{ BOOK : "publishes"
+    BRANCH ||--o{ BOOK : "stores"
+    BOOK ||--o{ BOOK_AUTHOR : "has"
+    AUTHOR ||--o{ BOOK_AUTHOR : "writes"
+    BOOK }o--o{ GENRE : "categorized as"
+    READER ||--o{ LOAN : "borrows via"
+    BOOK ||--o{ LOAN : "issued in"
+    READER ||--o{ RESERVATION : "places"
+    BOOK ||--o{ RESERVATION : "reserved via"
