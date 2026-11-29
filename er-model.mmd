@@ -1,4 +1,17 @@
 erDiagram
+    MEMBERSHIP_PLAN {
+        string name "Назва тарифу"
+        int max_active_loans "Ліміт активних видач"
+        int loan_duration_days "Термін видачі у днях"
+        decimal annual_fee "Річний внесок"
+    }
+    READER {
+        string full_name "ПІБ читача"
+        string email "Електронна пошта"
+        string phone "Телефон"
+        date registered_at "Дата реєстрації"
+        enum membership_status "Статус членства"
+    }
     PUBLISHER {
         string name "Назва видавництва"
         string city "Місто"
@@ -32,16 +45,6 @@ erDiagram
         string name "Назва жанру"
         string description "Опис жанру"
     }
-    READER {
-        string full_name "ПІБ читача"
-        string email "Електронна пошта"
-        string phone "Телефон"
-        date registered_at "Дата реєстрації"
-        enum membership_status "Статус членства"
-        string plan_name "Назва тарифу"
-        int max_active_loans "Ліміт активних видач"
-        int loan_duration_days "Термін видачі у днях"
-    }
     LOAN {
         datetime borrowed_at "Дата видачі"
         date due_date "Гранична дата повернення"
@@ -56,11 +59,12 @@ erDiagram
         int queue_position "Позиція у черзі"
     }
 
+    MEMBERSHIP_PLAN ||--o{ READER : "defines terms for"
     PUBLISHER ||--o{ BOOK : "publishes"
     BOOK ||--|{ BOOK_COPY : "has physical copy"
     BRANCH ||--o{ BOOK_COPY : "stores"
     BOOK }|--|{ AUTHOR : "written by"
-    BOOK }o--o{ GENRE : "categorized as"
+    BOOK }o--|{ GENRE : "categorized as"
     READER ||--o{ LOAN : "borrows via"
     BOOK_COPY ||--o{ LOAN : "issued in"
     READER ||--o{ RESERVATION : "places"
