@@ -33,3 +33,309 @@
 | `LoanRepository` | Репозиторій | `LOAN` | Читання активних видач читача та створення нового запису `Loan` |
 | `BookCopyRepository` | Репозиторій | `BOOK_COPY`, `BRANCH` | Пошук примірника у філії, підрахунок вільних примірників, умовна зміна статусу |
 | `ReservationRepository` | Репозиторій | `RESERVATION`, `BOOK` | Перевірка готових бронювань `ready_for_pickup` і переведення броні в `fulfilled` |
+
+## 3. Sequence-діаграми за сценаріями
+
+*(Кожен блок `mermaid` нативно рендериться в GitHub Markdown та VS Code Mermaid Preview.)*
+
+### 3.1. `SC-01` — Стандартна видача вільного примірника активному читачу
+
+**Задіяні учасники:** `Бібліотекар`, `LibrarianUI`, `LoanService`, `ReaderRepository`, `BookCopyRepository`, `LoanRepository`, `ReservationRepository`, `DB`.  
+**Фрагменти:** `par` (паралельне читання читача й примірника), `loop` (перевірка активних видач), `alt` (атомарний запис / відкат при конфлікті).
+
+```mermaid
+sequenceDiagram
+    actor L as Бібліотекар
+    participant UI as LibrarianUI
+    participant LS as LoanService
+    participant RR as ReaderRepository
+    participant BCR as BookCopyRepository
+    participant LR as LoanRepository
+    participant RES as ReservationRepository
+    participant DB as DB
+
+    L->>UI: submitLoanRequest(readerId, "INV-1042", branchId)
+    activate UI
+    UI->>LS: issueBookCopy(readerId, "INV-1042", branchId)
+    activate LS
+
+    par паралельне читання профілю читача та примірника
+        LS->>RR: findWithPlan(readerId)
+        activate RR
+        RR-->>LS: readerWithPlan(active, limit=5, days=14)
+        deactivate RR
+    and
+        LS->>BCR: findByCode("INV-1042", branchId)
+        activate BCR
+        BCR-->>LS: bookCopy(copyId, bookId, status="available")
+        deactivate BCR
+    end
+
+    LS->>LR: findActiveByReader(readerId)
+    activate LR
+    LR-->>LS: activeLoans[2]
+    deactivate LR
+
+    loop для кожної активної видачі в activeLoans
+        LS->>LS: verifyNoOverdueAndNoUnpaidFine(loan)
+    end
+
+    LS->>LS: verifyLimit(activeLoans.size < plan.maxActiveLoans)
+    LS->>RES: countActiveReadyForOthers(bookId, branchId, readerId)
+    activate RES
+    RES-->>LS: reservedCount = 0
+    deactivate RES
+
+    LS->>LS: dueDate = calculateDueDate(now, plan.loanDurationDays)
+
+    LS->>DB: begin()
+    activate DB
+    LS->>BCR: updateStatusIfAvailable(copyId, "loaned")
+    activate BCR
+    BCR-->>LS: statusUpdated (true / false)
+    deactivate BCR
+
+    alt statusUpdated == true
+        LS->>LR: createLoan(readerId, copyId, now, dueDate, renewals=0)
+        activate LR
+        LR-->>LS: loanRecord(loanId, dueDate)
+        deactivate LR
+        LS->>DB: commit()
+        LS-->>UI: loanCreated(loanId, dueDate)
+    else statusUpdated == false (конкурентна видача)
+        LS->>DB: rollback()
+        LS-->>UI: loanRejected("COPY_ALREADY_LOANED")
+    end
+    deactivate DB
+
+    deactivate LS
+    UI-->>L: showLoanConfirmation(loanId, dueDate)
+    deactivate UI
+```
+
+---
+
+### 3.2. `SC-02` — Видача примірника за готовою бронею читача (розширення `UC-06`)
+
+**Задіяні учасники:** `Бібліотекар`, `LibrarianUI`, `LoanService`, `ReaderRepository`, `BookCopyRepository`, `LoanRepository`, `ReservationRepository`, `DB`.  
+**Фрагменти:** `par` (читання читача й примірника), `opt` (погашення готової броні `UC-06` усередині транзакції).
+
+```mermaid
+sequenceDiagram
+    actor L as Бібліотекар
+    participant UI as LibrarianUI
+    participant LS as LoanService
+    participant RR as ReaderRepository
+    participant BCR as BookCopyRepository
+    participant LR as LoanRepository
+    participant RES as ReservationRepository
+    participant DB as DB
+
+    L->>UI: submitLoanRequest(readerId, "INV-2088", branchId)
+    activate UI
+    UI->>LS: issueBookCopy(readerId, "INV-2088", branchId)
+    activate LS
+
+    par паралельне читання профілю читача та примірника
+        LS->>RR: findWithPlan(readerId)
+        activate RR
+        RR-->>LS: readerWithPlan(active, limit, days)
+        deactivate RR
+    and
+        LS->>BCR: findByCode("INV-2088", branchId)
+        activate BCR
+        BCR-->>LS: bookCopy(copyId, bookId, status="available")
+        deactivate BCR
+    end
+
+    LS->>LR: findActiveByReader(readerId)
+    activate LR
+    LR-->>LS: activeLoans (eligible)
+    deactivate LR
+
+    LS->>RES: findReadyForReader(bookId, branchId, readerId)
+    activate RES
+    RES-->>LS: readyReservation(reservationId, status="ready_for_pickup", expiresAt)
+    deactivate RES
+
+    LS->>LS: dueDate = calculateDueDate(now, plan.loanDurationDays)
+
+    LS->>DB: begin()
+    activate DB
+    LS->>BCR: updateStatusIfAvailable(copyId, "loaned")
+    activate BCR
+    BCR-->>LS: statusUpdated = true
+    deactivate BCR
+
+    LS->>LR: createLoan(readerId, copyId, now, dueDate, renewals=0)
+    activate LR
+    LR-->>LS: loanRecord(loanId, dueDate)
+    deactivate LR
+
+    opt readyReservation != null && readyReservation.expiresAt > now (UC-06)
+        LS->>RES: markFulfilled(reservationId)
+        activate RES
+        RES-->>LS: reservationStatus = "fulfilled"
+        deactivate RES
+    end
+
+    LS->>DB: commit()
+    deactivate DB
+
+    LS-->>UI: loanCreatedWithFulfilledReservation(loanId, dueDate, reservationId)
+    deactivate LS
+    UI-->>L: showLoanConfirmation(loanId, dueDate, reservationFulfilled=true)
+    deactivate UI
+```
+
+---
+
+### 3.3. `SC-03` — Відмова у видачі через неактивний абонемент, прострочення або непогашену пеню
+
+**Задіяні учасники:** `Бібліотекар`, `LibrarianUI`, `LoanService`, `ReaderRepository`, `LoanRepository` *(fail-fast: `BookCopyRepository`, `ReservationRepository` та `DB` не викликаються)*.  
+**Фрагменти:** `alt` (неактивний статус членства vs перевірка активних видач), `loop` (перевірка прострочень та пені).
+
+```mermaid
+sequenceDiagram
+    actor L as Бібліотекар
+    participant UI as LibrarianUI
+    participant LS as LoanService
+    participant RR as ReaderRepository
+    participant LR as LoanRepository
+
+    L->>UI: submitLoanRequest(readerId, "INV-1042", branchId)
+    activate UI
+    UI->>LS: issueBookCopy(readerId, "INV-1042", branchId)
+    activate LS
+
+    LS->>RR: findWithPlan(readerId)
+    activate RR
+    RR-->>LS: readerWithPlan(membershipStatus, plan)
+    deactivate RR
+
+    alt membershipStatus in ["suspended", "expired"]
+        LS->>LS: buildRejection("MEMBERSHIP_INACTIVE", membershipStatus)
+    else membershipStatus == "active"
+        LS->>LR: findActiveByReader(readerId)
+        activate LR
+        LR-->>LS: activeLoans
+        deactivate LR
+
+        loop для кожної видачі в activeLoans
+            LS->>LS: checkOverdueOrUnpaidFine(loan, today)
+        end
+        LS->>LS: buildRejection("OVERDUE_OR_UNPAID_FINE", violationDetails)
+    end
+
+    LS-->>UI: loanRejected(reasonCode, details)
+    deactivate LS
+    UI-->>L: showRejection(reasonCode, details)
+    deactivate UI
+```
+
+---
+
+### 3.4. `SC-04` — Відмова у видачі через перевищення ліміту тарифного плану
+
+**Задіяні учасники:** `Бібліотекар`, `LibrarianUI`, `LoanService`, `ReaderRepository`, `LoanRepository` *(fail-fast: `BookCopyRepository`, `ReservationRepository` та `DB` не викликаються)*.  
+**Фрагменти:** `loop` (перевірка відсутності прострочень/пені), `opt` (перевищення `maxActiveLoans`).
+
+```mermaid
+sequenceDiagram
+    actor L as Бібліотекар
+    participant UI as LibrarianUI
+    participant LS as LoanService
+    participant RR as ReaderRepository
+    participant LR as LoanRepository
+
+    L->>UI: submitLoanRequest(readerId, "INV-1042", branchId)
+    activate UI
+    UI->>LS: issueBookCopy(readerId, "INV-1042", branchId)
+    activate LS
+
+    LS->>RR: findWithPlan(readerId)
+    activate RR
+    RR-->>LS: readerWithPlan(active, maxActiveLoans=3)
+    deactivate RR
+
+    LS->>LR: findActiveByReader(readerId)
+    activate LR
+    LR-->>LS: activeLoans[3]
+    deactivate LR
+
+    loop для кожної видачі в activeLoans
+        LS->>LS: verifyNoOverdueAndNoUnpaidFine(loan)
+    end
+
+    opt activeLoans.size >= plan.maxActiveLoans
+        LS->>LS: buildRejection("LOAN_LIMIT_EXCEEDED", current=3, limit=3)
+    end
+
+    LS-->>UI: loanRejected("LOAN_LIMIT_EXCEEDED", current=3, limit=3)
+    deactivate LS
+    UI-->>L: showRejection("LOAN_LIMIT_EXCEEDED", current=3, limit=3)
+    deactivate UI
+```
+
+---
+
+### 3.5. `SC-05` — Відмова у видачі недоступного примірника або примірника під чужою готовою бронею
+
+**Задіяні учасники:** `Бібліотекар`, `LibrarianUI`, `LoanService`, `ReaderRepository`, `BookCopyRepository`, `LoanRepository`, `ReservationRepository` *(транзакція `DB` не відкривається)*.  
+**Фрагменти:** `par` (читання читача й примірника), `alt` (недоступний статус примірника vs перевірка чужої броні), `opt` (усі вільні примірники зарезервовані іншими читачами).
+
+```mermaid
+sequenceDiagram
+    actor L as Бібліотекар
+    participant UI as LibrarianUI
+    participant LS as LoanService
+    participant RR as ReaderRepository
+    participant BCR as BookCopyRepository
+    participant LR as LoanRepository
+    participant RES as ReservationRepository
+
+    L->>UI: submitLoanRequest(readerId, "INV-3015", branchId)
+    activate UI
+    UI->>LS: issueBookCopy(readerId, "INV-3015", branchId)
+    activate LS
+
+    par паралельне читання профілю читача та примірника
+        LS->>RR: findWithPlan(readerId)
+        activate RR
+        RR-->>LS: readerWithPlan(active, plan)
+        deactivate RR
+    and
+        LS->>BCR: findByCode("INV-3015", branchId)
+        activate BCR
+        BCR-->>LS: bookCopy(copyId, bookId, status)
+        deactivate BCR
+    end
+
+    LS->>LR: findActiveByReader(readerId)
+    activate LR
+    LR-->>LS: activeLoans (eligible)
+    deactivate LR
+
+    alt bookCopy.status != "available"
+        LS->>LS: buildRejection("COPY_UNAVAILABLE", bookCopy.status)
+    else bookCopy.status == "available"
+        LS->>RES: countActiveReadyForOthers(bookId, branchId, readerId)
+        activate RES
+        RES-->>LS: reservedForOthers
+        deactivate RES
+
+        LS->>BCR: countAvailableInBranch(bookId, branchId)
+        activate BCR
+        BCR-->>LS: availableInBranch
+        deactivate BCR
+
+        opt availableInBranch <= reservedForOthers
+            LS->>LS: buildRejection("COPY_RESERVED_BY_OTHER")
+        end
+    end
+
+    LS-->>UI: loanRejected(reasonCode, details)
+    deactivate LS
+    UI-->>L: showRejection(reasonCode, details)
+    deactivate UI
+```
