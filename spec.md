@@ -1,168 +1,372 @@
-# Специфікація вимог — LibraFlow (Задача 2)
+# Специфікація взаємодій (Sequence Diagrams) — LibraFlow (Задача 3)
 
-Документ описує вимоги, акторів, прецеденти (Use Cases), сценарії в Gherkin, функціональні вимоги в нотації EARS, нефункціональні вимоги (NFR), матрицю трасування та аудит узгодженості з ER-моделлю Задания 1 (**LibraFlow** — міська публічна бібліотека з мережею філій).
+Документ деталізує внутрішні взаємодії системи **LibraFlow** для кожного Gherkin-сценарію складного прецеденту **UC-03 («Оформити видачу фізичного примірника читачу»)** із Задания 2 на основі ER-моделі Задания 1.
 
-## 1. Актори та їхні цілі
+## 1. Контекст із Задания 2
 
-| Актор | Узагальнення | Мета взаємодії із системою |
-| :--- | :--- | :--- |
-| **Відвідувач** | — | Шукати бібліографічні видання в каталозі та переглядати наявність фізичних примірників у філіях без реєстрації. |
-| **Читач** | Спеціалізація **Відвідувача** | Користуватися всіма можливостями Відвідувача, а також ставати в чергу бронювань на видання, переглядати активні видачі й нараховану пеню та продовжувати термін користування примірниками. |
-| **Бібліотекар** | — | Оформлювати видачу фізичних примірників читачам у філії та погашати готові бронювання під час видачі. |
+- **Обраний прецедент:** `UC-03: Оформити видачу фізичного примірника читачу` (актор-ініціатор: `Бібліотекар`; опціональне розширення: `UC-06: Погасити готову бронь при отриманні примірника`).
+- **Перелік Gherkin-сценаріїв для деталізації (1 сценарій = 1 діаграма):**
+  - **SC-01** — Стандартна видача вільного примірника активному читачу (`FR-01`, `FR-02`, `FR-03`).
+  - **SC-02** — Видача примірника за готовою бронею читача (`UC-06`, `FR-01`–`FR-04`).
+  - **SC-03** — Відмова у видачі через неактивний абонемент, прострочення або непогашену пеню (`FR-05`, `FR-06`).
+  - **SC-04** — Відмова у видачі через перевищення ліміту тарифного плану (`FR-07`).
+  - **SC-05** — Відмова у видачі недоступного примірника або примірника під чужою готовою бронею (`FR-08`).
 
-> **Обмеження щодо акторів:** сама система `LibraFlow`, поштові/SMS-шлюзи та платіжні провайдери не є акторами, оскільки вони не ініціюють бізнес-взаємодію або є деталями технічної реалізації.
+## 2. Архітектурні рішення та учасники
 
-## 2. Use-case діаграма (PlantUML)
+Прийняті принципи проєктування взаємодій:
+1. **Сервісно-репозиторний стиль:** доступ до даних інкапсульовано в репозиторіях (`ReaderRepository`, `LoanRepository`, `BookCopyRepository`, `ReservationRepository`).
+2. **Fail-fast на перевірках читача:** у сценаріях відмови за станом читача (`SC-03`, `SC-04`) система зупиняє виконання до звернення до `BookCopyRepository`, `ReservationRepository` та `DB`.
+3. **Коротка транзакція навколо запису (`NFR-02`, `NFR-03`):** `DB.begin()` відкривається лише на етапі запису; захист від подвійної видачі забезпечується умовним оновленням `updateStatusIfAvailable(copyId, "loaned")` із `rollback()` при конфлікті.
+4. **Паралельне читання (`par`):** у сценаріях повної перевірки (`SC-01`, `SC-02`, `SC-05`) профіль читача й стан фізичного примірника читаються паралельно для зменшення затримки (`p95 ≤ 500 мс`).
+5. **Правило `activation bars`:** учасники, що працюють поза умовним фрагментом або у кількох його гілках (`LibrarianUI`, `LoanService`, `DB`), активуються до фрагмента й деактивуються після нього.
 
-```plantuml
-@startuml
-left to right direction
-skinparam packageStyle rectangle
+### Зведена таблиця учасників
 
-actor "Відвідувач" as Guest
-actor "Читач" as Reader
-actor "Бібліотекар" as Librarian
-
-Reader --|> Guest
-
-rectangle "LibraFlow" {
-  usecase "UC-01: Знайти видання в каталозі" as UC1
-  usecase "UC-02: Переглянути наявність\nпримірників у філіях" as UC2
-  usecase "UC-03: Оформити видачу\nфізичного примірника читачу" as UC3
-  usecase "UC-04: Переглянути активні видачі\nта нараховану пеню" as UC4
-  usecase "UC-05: Забронювати видання в чергу" as UC5
-  usecase "UC-06: Погасити готову бронь\nпри отриманні примірника" as UC6
-  usecase "UC-07: Продовжити термін видачі" as UC7
-}
-
-Guest --> UC1
-Reader --> UC4
-Reader --> UC5
-Librarian --> UC3
-
-UC2 ..> UC1 : <<extend>>
-UC5 ..> UC1 : <<include>>
-UC6 ..> UC3 : <<extend>>
-UC7 ..> UC4 : <<extend>>
-@enduml
-```
-
-### Пояснення зв'язків на діаграмі
-- **Узагальнення акторів (`Reader --|> Guest`):** `Читач` успадковує `UC-01` (та його розширення `UC-02`) без дублювання асоціацій.
-- **`<<include>>` (`UC-05 ..> UC-01`):** бронювання видання неможливе без попереднього пошуку й вибору видання в каталозі; водночас `UC-01` є самостійною потребою актора.
-- **`<<extend>>` (`UC-02 ..> UC-01`, `UC-06 ..> UC-03`, `UC-07 ..> UC-04`):** опціональні розширення, що спрацьовують лише за виконання бізнес-умови (наприклад, `UC-06` виконується лише за наявності активної броні читача в статусі `ready_for_pickup`).
-
-## 3. Глибока проробка `UC-03`: «Оформити видачу фізичного примірника читачу» (Gherkin)
-
-```gherkin
-Feature: Оформлення видачі фізичного примірника читачу (UC-03)
-
-  Scenario: SC-01 — Стандартна видача вільного примірника активному читачу
-    Given читач має статус членства "active" і тарифний план із лімітом 5 активних видач та терміном видачі 14 днів
-    And читач має 2 активні видачі без прострочень і без непогашеної пені
-    And фізичний примірник із кодом "INV-1042" має статус "available" у поточній філії
-    And на відповідне видання відсутня активна бронь зі статусом "ready_for_pickup" від іншого читача
-    When бібліотекар оформлює видачу примірника "INV-1042" цьому читачу
-    Then система створює запис видачі з поточним часом видачі та граничною датою повернення через 14 календарних днів
-    And система змінює статус примірника "INV-1042" на "loaned"
-    And система відображає підтвердження видачі із граничною датою повернення
-
-  Scenario: SC-02 — Видача примірника за готовою бронею читача (розширення UC-06)
-    Given читач має статус членства "active", не перевищив ліміт тарифу та не має прострочень чи непогашеної пені
-    And у читача є бронювання на це видання зі статусом "ready_for_pickup", термін дії якого ще не минув
-    And фізичний примірник "INV-2088" цього видання має статус "available" у поточній філії
-    When бібліотекар оформлює видачу примірника "INV-2088" цьому читачу
-    Then система створює запис видачі з граничною датою повернення згідно з тарифним планом читача
-    And система змінює статус примірника "INV-2088" на "loaned"
-    And система змінює статус бронювання читача з "ready_for_pickup" на "fulfilled"
-
-  Scenario: SC-03 — Відмова у видачі через неактивний абонемент, прострочення або непогашену пеню
-    Given фізичний примірник "INV-1042" має статус "available" у поточній філії
-    And читач відповідає хоча б одній умові блокування: статус членства "suspended" або "expired", наявна активна прострочена видача або наявна непогашена пеня понад 0
-    When бібліотекар намагається оформити видачу примірника "INV-1042" цьому читачу
-    Then система відхиляє оформлення видачі та повідомляє конкретну причину блокування
-    And запис видачі не створюється, а статус примірника "INV-1042" залишається "available"
-
-  Scenario: SC-04 — Відмова у видачі через перевищення ліміту тарифного плану
-    Given читач має статус членства "active" без прострочень і непогашеної пені
-    And тарифний план читача встановлює ліміт 3 активні видачі, і читач уже має 3 неповернуті примірники
-    And фізичний примірник "INV-1042" має статус "available"
-    When бібліотекар намагається оформити видачу примірника "INV-1042" цьому читачу
-    Then система відхиляє оформлення видачі з повідомленням про досягнення ліміту тарифного плану
-    And запис видачі не створюється, а статус примірника "INV-1042" залишається "available"
-
-  Scenario: SC-05 — Відмова у видачі недоступного примірника або примірника під чужою готовою бронею
-    Given читач має статус членства "active" в межах ліміту тарифу без прострочень і непогашеної пені
-    And фізичний примірник "INV-3015" має статус "loaned", "maintenance" або "lost" АБО зарезервований під активну бронь "ready_for_pickup" іншого читача
-    When бібліотекар намагається оформити видачу примірника "INV-3015" цьому читачу
-    Then система відхиляє оформлення видачі із зазначенням статусу примірника або наявності резерву іншого читача
-    And запис видачі не створюється, а поточний статус примірника "INV-3015" не змінюється
-```
-
-## 4. Функціональні вимоги (EARS)
-
-Усі функціональні вимоги нижче сформульовані виключно для сценаріїв `SC-01`–`SC-05` прецеденту `UC-03` (та його розширення `UC-06`).
-
-- **FR-01**: **WHEN** бібліотекар ініціює оформлення видачі доступного примірника активному читачу, який відповідає умовам обслуговування, система **SHALL** створити запис видачі (`Loan`) із фіксацією фактичної дати й часу видачі (`borrowed_at`) та початковою кількістю продовжень `0`.
-- **FR-02**: **WHEN** система створює запис видачі (`Loan`), система **SHALL** розрахувати граничну дату повернення (`due_date`) як дату видачі плюс кількість днів (`loan_duration_days`), визначену поточним тарифним планом читача (`MembershipPlan`).
-- **FR-03**: **WHEN** запис видачі (`Loan`) створено, система **SHALL** змінити статус виданого фізичного примірника (`BookCopy.status`) з `available` на `loaned` та відобразити бібліотекарю підтвердження з граничною датою повернення.
-- **FR-04**: **IF** у читача на момент оформлення видачі існує активне бронювання (`Reservation`) на це видання зі статусом `ready_for_pickup` і неперевищеним часом дії (`expires_at`), **THEN** система **SHALL** перевести статус цього бронювання у `fulfilled` одночасно зі створенням видачі.
-- **FR-05**: **IF** статус членства читача (`Reader.membership_status`) має значення `suspended` або `expired`, **THEN** система **SHALL** відхилити оформлення видачі без створення запису `Loan` і повідомити бібліотекарю поточний статус абонемента.
-- **FR-06**: **IF** у читача є щонайменше одна активна прострочена видача (`returned_at` порожній і `due_date` менша за поточну дату) або непогашена пеня (`fine_amount > 0`), **THEN** система **SHALL** відхилити оформлення видачі без зміни статусу примірника та вказати причину блокування.
-- **FR-07**: **IF** кількість активних (неповернутих) видач читача дорівнює або перевищує ліміт його тарифного плану (`MembershipPlan.max_active_loans`), **THEN** система **SHALL** відхилити оформлення видачі та відобразити поточне й граничне значення ліміту.
-- **FR-08**: **IF** обраний фізичний примірник має статус, відмінний від `available` (`loaned`, `maintenance`, `lost`), або всі вільні примірники видання у філії зарезервовані під активні бронювання `ready_for_pickup` інших читачів, **THEN** система **SHALL** відхилити оформлення видачі без зміни стану примірника та вказати причину недоступності.
-
-## 5. Нефункціональні вимоги (NFR)
-
-> NFR є наскрізними обмеженнями якості системи, тому вони свідомо не наносяться на Use-case діаграму та не включаються до матриці трасування.
-
-- **NFR-01 (Аудиторія та масштаб навантаження):** система розрахована на міську бібліотечну мережу до 10 філій, до 15 000 зареєстрованих читачів, каталог до 100 000 бібліографічних видань і 250 000 фізичних примірників, із піковим навантаженням до 100 одночасних активних сесій (пікові години 17:00–19:00).
-- **NFR-02 (Час відгуку):** 95-й перцентиль (`p95`) часу виконання операції оформлення видачі (`UC-03`) не має перевищувати 500 мс, а пошуку в каталозі (`UC-01`) — 400 мс за навантаження до 100 одночасних користувачів.
-- **NFR-03 (Доступність і цілісність даних):** доступність системи має становити не менше 99.5% у робочі години філій (08:00–20:00), цільова точка відновлення `RPO ≤ 15 хв`, час відновлення `RTO ≤ 1 год`. Операція видачі має виконуватися атомарно, унеможливлюючи одночасну видачу одного `BookCopy` двом читачам.
-- **NFR-04 (Пристрої та сумісність):** веб-інтерфейс має підтримувати останні 2 мажорні версії Chrome, Firefox та Edge; робоче місце бібліотекаря оптимізоване для екранів від 1280×720 px, а читацький портал має адаптивну верстку для смартфонів від 360 px.
-- **NFR-05 (Безпека та персональні дані):** увесь трафік передається виключно за протоколом TLS 1.3; доступ розмежований за ролями (`Відвідувач`, `Читач`, `Бібліотекар`); персональні дані читачів (`full_name`, `email`, `phone`) зберігаються відповідно до Закону України «Про захист персональних даних»; після 5 послідовних невдалих спроб автентифікації обліковий запис блокується на 15 хвилин.
-- **NFR-06 (Мова та локалізація):** інтерфейс, повідомлення про помилки та системні підказки відображаються українською мовою; дати форматуються як `DD.MM.YYYY` у часовому поясі `Europe/Kyiv`.
-- **NFR-07 (Технологічні обмеження):** система реалізується як веб-застосунок без встановлення клієнтського ПЗ на комп'ютери філій, з використанням реляційної СУБД із підтримкою ACID-транзакцій (напр. PostgreSQL 16+) та REST/JSON API.
-
-## 6. Поза обсягом (Out of Scope)
-
-1. **Онлайн-оплата пені та річних внесків:** потребує інтеграції платіжного еквайрингу, фіскалізації та бухгалтерського обліку, що виходить за межі бібліотечного документообігу на цьому етапі.
-2. **Автоматичні email/SMS/push-сповіщення** про наближення `due_date` або перехід броні в `ready_for_pickup`: є каналом доставки повідомлень (деталь реалізації) і не змінює бізнес-правил оформлення видачі.
-3. **Повернення примірників, інвентаризація, списання пошкоджених книг та закупівля фонду:** належать до окремих операційних процесів, які не входять у глибоку проробку `UC-03`.
-4. **Міжбібліотечне переміщення фізичних примірників між філіями:** у поточній версії кожен примірник видається лише в межах філії його зберігання (`Branch`).
-5. **Управління штатом, графіками змін та ролями адміністраторів мережі:** поза межами базового функціоналу видачі й каталогу.
-
-## 7. Матриця трасування (`FR ↔ Сценарій ↔ UC`)
-
-Матриця підтримує зв'язок **багато-до-багатьох** між вимогами `FR`, сценаріями Gherkin та прецедентами `UC`. Нефункціональні вимоги (`NFR`) свідомо не включені.
-
-| Вимога (ID) | Сценарії Gherkin | Прецеденти (UC) | Примітка / обґрунтування покриття |
+| Учасник | Тип | Відповідність ER-моделі (Задача 1) | Відповідальність |
 | :--- | :--- | :--- | :--- |
-| **FR-01** | `SC-01`, `SC-02` | `UC-03` | Створення запису `Loan` для обох успішних шляхів видачі. |
-| **FR-02** | `SC-01`, `SC-02` | `UC-03` | Розрахунок `due_date` за `MembershipPlan.loan_duration_days`. |
-| **FR-03** | `SC-01`, `SC-02` | `UC-03` | Переведення `BookCopy.status` у `loaned` і підтвердження видачі. |
-| **FR-04** | `SC-02` | `UC-03`, `UC-06` | Погашення готової броні (`ready_for_pickup` → `fulfilled`) при видачі. |
-| **FR-05** | `SC-03` | `UC-03` | Блокування видачі при `membership_status` у стані `suspended` або `expired`. |
-| **FR-06** | `SC-03` | `UC-03` | Блокування видачі при активній простроченій видачі або непогашеній пені. |
-| **FR-07** | `SC-04` | `UC-03` | Блокування видачі при досягненні `MembershipPlan.max_active_loans`. |
-| **FR-08** | `SC-05` | `UC-03` | Блокування видачі недоступного примірника або резерву іншого читача. |
-| *— (не покрито FR)* | *—* | `UC-01`, `UC-02`, `UC-04`, `UC-05`, `UC-07` | Свідомо не деталізовані в EARS/Gherkin: згідно з умовою Задания 2 глибока проробка виконується для одного складного прецеденту (`UC-03`) та його розширення (`UC-06`). |
+| `Бібліотекар` | Актор | *Поза ER v1.0 (див. Аудит)* | Ініціює оформлення видачі, отримує підтвердження або причину відмови |
+| `LibrarianUI` | UI-компонент | Службовий компонент | Приймає введення (`readerId`, `inventoryCode`, `branchId`), відображає результат |
+| `LoanService` | Прикладний сервіс | Службовий компонент | Оркеструє перевірки, розрахунок `dueDate` і транзакцію видачі |
+| `DB` | Менеджер транзакцій | Інфраструктура (PostgreSQL, `NFR-07`) | Керує транзакцією: `begin()`, `commit()`, `rollback()` |
+| `ReaderRepository` | Репозиторій | `READER`, `MEMBERSHIP_PLAN` | Читання профілю читача разом із параметрами його тарифного плану |
+| `LoanRepository` | Репозиторій | `LOAN` | Читання активних видач читача та створення нового запису `Loan` |
+| `BookCopyRepository` | Репозиторій | `BOOK_COPY`, `BRANCH` | Пошук примірника у філії, підрахунок вільних примірників, умовна зміна статусу |
+| `ReservationRepository` | Репозиторій | `RESERVATION`, `BOOK` | Перевірка готових бронювань `ready_for_pickup` і переведення броні в `fulfilled` |
 
-## 8. Аудит вимог, діаграми та узгодженості з ER-моделлю Задания 1
+## 3. Sequence-діаграми за сценаріями
 
-### 8.1. Перевірка EARS і NFR на двозначність і тестованість
-- Усі вимоги `FR-01`–`FR-08` не містять суб'єктивних слів («швидко», «зручно», «коректно», «за потреби») і мають бінарний критерій перевірки через відповідні кроки `Then` у `SC-01`–`SC-05`.
-- Усі `NFR-01`–`NFR-07` містять числові пороги (`≤ 500 мс`, `≥ 99.5%`, `100 сесій`, `5 спроб / 15 хв`, `TLS 1.3`, `1280×720 / 360 px`) і можуть бути перевірені навантажувальними, функціональними або безпековими тестами.
+*(Кожен блок `mermaid` нативно рендериться в GitHub Markdown та VS Code Mermaid Preview.)*
 
-### 8.2. Перевірка `include` / `extend` / узагальнень на UC-діаграмі
-- Напрямки стрілок відповідають стандарту UML 2.5: `<<include>>` спрямована від базового до включаємого (`UC-05 ..> UC-01`), `<<extend>>` — від розширення до базового (`UC-06 ..> UC-03`, `UC-02 ..> UC-01`, `UC-07 ..> UC-04`).
-- Узагальнення акторів `Читач --|> Відвідувач` коректно передає `UC-01`/`UC-02` без дублювання.
-- На діаграмі відсутні внутрішні операції системи («перевірити ліміт», «перевірити статус», «розрахувати дату»).
+### 3.1. `SC-01` — Стандартна видача вільного примірника активному читачу
 
-### 8.3. Звірка з ER-моделлю Задания 1 та Топ-3 розходження
+**Задіяні учасники:** `Бібліотекар`, `LibrarianUI`, `LoanService`, `ReaderRepository`, `BookCopyRepository`, `LoanRepository`, `ReservationRepository`, `DB`.  
+**Фрагменти:** `par` (паралельне читання читача й примірника), `loop` (перевірка активних видач), `alt` (атомарний запис / відкат при конфлікті).
 
-| № | Виявлене розходження між Заданием 1 (ER) та Заданием 2 (Вимоги) | Ризик / вплив | Пропоноване усунення |
+```mermaid
+sequenceDiagram
+    actor L as Бібліотекар
+    participant UI as LibrarianUI
+    participant LS as LoanService
+    participant RR as ReaderRepository
+    participant BCR as BookCopyRepository
+    participant LR as LoanRepository
+    participant RES as ReservationRepository
+    participant DB as DB
+
+    L->>UI: submitLoanRequest(readerId, "INV-1042", branchId)
+    activate UI
+    UI->>LS: issueBookCopy(readerId, "INV-1042", branchId)
+    activate LS
+
+    par паралельне читання профілю читача та примірника
+        LS->>RR: findWithPlan(readerId)
+        activate RR
+        RR-->>LS: readerWithPlan(active, limit=5, days=14)
+        deactivate RR
+    and
+        LS->>BCR: findByCode("INV-1042", branchId)
+        activate BCR
+        BCR-->>LS: bookCopy(copyId, bookId, status="available")
+        deactivate BCR
+    end
+
+    LS->>LR: findActiveByReader(readerId)
+    activate LR
+    LR-->>LS: activeLoans[2]
+    deactivate LR
+
+    loop для кожної активної видачі в activeLoans
+        LS->>LS: verifyNoOverdueAndNoUnpaidFine(loan)
+    end
+
+    LS->>LS: verifyLimit(activeLoans.size < plan.maxActiveLoans)
+    LS->>RES: countActiveReadyForOthers(bookId, branchId, readerId)
+    activate RES
+    RES-->>LS: reservedCount = 0
+    deactivate RES
+
+    LS->>LS: dueDate = calculateDueDate(now, plan.loanDurationDays)
+
+    LS->>DB: begin()
+    activate DB
+    LS->>BCR: updateStatusIfAvailable(copyId, "loaned")
+    activate BCR
+    BCR-->>LS: statusUpdated (true / false)
+    deactivate BCR
+
+    alt statusUpdated == true
+        LS->>LR: createLoan(readerId, copyId, now, dueDate, renewals=0)
+        activate LR
+        LR-->>LS: loanRecord(loanId, dueDate)
+        deactivate LR
+        LS->>DB: commit()
+        LS-->>UI: loanCreated(loanId, dueDate)
+    else statusUpdated == false (конкурентна видача)
+        LS->>DB: rollback()
+        LS-->>UI: loanRejected("COPY_ALREADY_LOANED")
+    end
+    deactivate DB
+
+    deactivate LS
+    UI-->>L: showLoanConfirmation(loanId, dueDate)
+    deactivate UI
+```
+
+---
+
+### 3.2. `SC-02` — Видача примірника за готовою бронею читача (розширення `UC-06`)
+
+**Задіяні учасники:** `Бібліотекар`, `LibrarianUI`, `LoanService`, `ReaderRepository`, `BookCopyRepository`, `LoanRepository`, `ReservationRepository`, `DB`.  
+**Фрагменти:** `par` (читання читача й примірника), `opt` (погашення готової броні `UC-06` усередині транзакції).
+
+```mermaid
+sequenceDiagram
+    actor L as Бібліотекар
+    participant UI as LibrarianUI
+    participant LS as LoanService
+    participant RR as ReaderRepository
+    participant BCR as BookCopyRepository
+    participant LR as LoanRepository
+    participant RES as ReservationRepository
+    participant DB as DB
+
+    L->>UI: submitLoanRequest(readerId, "INV-2088", branchId)
+    activate UI
+    UI->>LS: issueBookCopy(readerId, "INV-2088", branchId)
+    activate LS
+
+    par паралельне читання профілю читача та примірника
+        LS->>RR: findWithPlan(readerId)
+        activate RR
+        RR-->>LS: readerWithPlan(active, limit, days)
+        deactivate RR
+    and
+        LS->>BCR: findByCode("INV-2088", branchId)
+        activate BCR
+        BCR-->>LS: bookCopy(copyId, bookId, status="available")
+        deactivate BCR
+    end
+
+    LS->>LR: findActiveByReader(readerId)
+    activate LR
+    LR-->>LS: activeLoans (eligible)
+    deactivate LR
+
+    LS->>RES: findReadyForReader(bookId, branchId, readerId)
+    activate RES
+    RES-->>LS: readyReservation(reservationId, status="ready_for_pickup", expiresAt)
+    deactivate RES
+
+    LS->>LS: dueDate = calculateDueDate(now, plan.loanDurationDays)
+
+    LS->>DB: begin()
+    activate DB
+    LS->>BCR: updateStatusIfAvailable(copyId, "loaned")
+    activate BCR
+    BCR-->>LS: statusUpdated = true
+    deactivate BCR
+
+    LS->>LR: createLoan(readerId, copyId, now, dueDate, renewals=0)
+    activate LR
+    LR-->>LS: loanRecord(loanId, dueDate)
+    deactivate LR
+
+    opt readyReservation != null && readyReservation.expiresAt > now (UC-06)
+        LS->>RES: markFulfilled(reservationId)
+        activate RES
+        RES-->>LS: reservationStatus = "fulfilled"
+        deactivate RES
+    end
+
+    LS->>DB: commit()
+    deactivate DB
+
+    LS-->>UI: loanCreatedWithFulfilledReservation(loanId, dueDate, reservationId)
+    deactivate LS
+    UI-->>L: showLoanConfirmation(loanId, dueDate, reservationFulfilled=true)
+    deactivate UI
+```
+
+---
+
+### 3.3. `SC-03` — Відмова у видачі через неактивний абонемент, прострочення або непогашену пеню
+
+**Задіяні учасники:** `Бібліотекар`, `LibrarianUI`, `LoanService`, `ReaderRepository`, `LoanRepository` *(fail-fast: `BookCopyRepository`, `ReservationRepository` та `DB` не викликаються)*.  
+**Фрагменти:** `alt` (неактивний статус членства vs перевірка активних видач), `loop` (перевірка прострочень та пені).
+
+```mermaid
+sequenceDiagram
+    actor L as Бібліотекар
+    participant UI as LibrarianUI
+    participant LS as LoanService
+    participant RR as ReaderRepository
+    participant LR as LoanRepository
+
+    L->>UI: submitLoanRequest(readerId, "INV-1042", branchId)
+    activate UI
+    UI->>LS: issueBookCopy(readerId, "INV-1042", branchId)
+    activate LS
+
+    LS->>RR: findWithPlan(readerId)
+    activate RR
+    RR-->>LS: readerWithPlan(membershipStatus, plan)
+    deactivate RR
+
+    alt membershipStatus in ["suspended", "expired"]
+        LS->>LS: buildRejection("MEMBERSHIP_INACTIVE", membershipStatus)
+    else membershipStatus == "active"
+        LS->>LR: findActiveByReader(readerId)
+        activate LR
+        LR-->>LS: activeLoans
+        deactivate LR
+
+        loop для кожної видачі в activeLoans
+            LS->>LS: checkOverdueOrUnpaidFine(loan, today)
+        end
+        LS->>LS: buildRejection("OVERDUE_OR_UNPAID_FINE", violationDetails)
+    end
+
+    LS-->>UI: loanRejected(reasonCode, details)
+    deactivate LS
+    UI-->>L: showRejection(reasonCode, details)
+    deactivate UI
+```
+
+---
+
+### 3.4. `SC-04` — Відмова у видачі через перевищення ліміту тарифного плану
+
+**Задіяні учасники:** `Бібліотекар`, `LibrarianUI`, `LoanService`, `ReaderRepository`, `LoanRepository` *(fail-fast: `BookCopyRepository`, `ReservationRepository` та `DB` не викликаються)*.  
+**Фрагменти:** `loop` (перевірка відсутності прострочень/пені), `opt` (перевищення `maxActiveLoans`).
+
+```mermaid
+sequenceDiagram
+    actor L as Бібліотекар
+    participant UI as LibrarianUI
+    participant LS as LoanService
+    participant RR as ReaderRepository
+    participant LR as LoanRepository
+
+    L->>UI: submitLoanRequest(readerId, "INV-1042", branchId)
+    activate UI
+    UI->>LS: issueBookCopy(readerId, "INV-1042", branchId)
+    activate LS
+
+    LS->>RR: findWithPlan(readerId)
+    activate RR
+    RR-->>LS: readerWithPlan(active, maxActiveLoans=3)
+    deactivate RR
+
+    LS->>LR: findActiveByReader(readerId)
+    activate LR
+    LR-->>LS: activeLoans[3]
+    deactivate LR
+
+    loop для кожної видачі в activeLoans
+        LS->>LS: verifyNoOverdueAndNoUnpaidFine(loan)
+    end
+
+    opt activeLoans.size >= plan.maxActiveLoans
+        LS->>LS: buildRejection("LOAN_LIMIT_EXCEEDED", current=3, limit=3)
+    end
+
+    LS-->>UI: loanRejected("LOAN_LIMIT_EXCEEDED", current=3, limit=3)
+    deactivate LS
+    UI-->>L: showRejection("LOAN_LIMIT_EXCEEDED", current=3, limit=3)
+    deactivate UI
+```
+
+---
+
+### 3.5. `SC-05` — Відмова у видачі недоступного примірника або примірника під чужою готовою бронею
+
+**Задіяні учасники:** `Бібліотекар`, `LibrarianUI`, `LoanService`, `ReaderRepository`, `BookCopyRepository`, `LoanRepository`, `ReservationRepository` *(транзакція `DB` не відкривається)*.  
+**Фрагменти:** `par` (читання читача й примірника), `alt` (недоступний статус примірника vs перевірка чужої броні), `opt` (усі вільні примірники зарезервовані іншими читачами).
+
+```mermaid
+sequenceDiagram
+    actor L as Бібліотекар
+    participant UI as LibrarianUI
+    participant LS as LoanService
+    participant RR as ReaderRepository
+    participant BCR as BookCopyRepository
+    participant LR as LoanRepository
+    participant RES as ReservationRepository
+
+    L->>UI: submitLoanRequest(readerId, "INV-3015", branchId)
+    activate UI
+    UI->>LS: issueBookCopy(readerId, "INV-3015", branchId)
+    activate LS
+
+    par паралельне читання профілю читача та примірника
+        LS->>RR: findWithPlan(readerId)
+        activate RR
+        RR-->>LS: readerWithPlan(active, plan)
+        deactivate RR
+    and
+        LS->>BCR: findByCode("INV-3015", branchId)
+        activate BCR
+        BCR-->>LS: bookCopy(copyId, bookId, status)
+        deactivate BCR
+    end
+
+    LS->>LR: findActiveByReader(readerId)
+    activate LR
+    LR-->>LS: activeLoans (eligible)
+    deactivate LR
+
+    alt bookCopy.status != "available"
+        LS->>LS: buildRejection("COPY_UNAVAILABLE", bookCopy.status)
+    else bookCopy.status == "available"
+        LS->>RES: countActiveReadyForOthers(bookId, branchId, readerId)
+        activate RES
+        RES-->>LS: reservedForOthers
+        deactivate RES
+
+        LS->>BCR: countAvailableInBranch(bookId, branchId)
+        activate BCR
+        BCR-->>LS: availableInBranch
+        deactivate BCR
+
+        opt availableInBranch <= reservedForOthers
+            LS->>LS: buildRejection("COPY_RESERVED_BY_OTHER")
+        end
+    end
+
+    LS-->>UI: loanRejected(reasonCode, details)
+    deactivate LS
+    UI-->>L: showRejection(reasonCode, details)
+    deactivate UI
+```
+
+## 4. Аудит діаграм
+
+### 4.1. Звірка учасників із ER-моделлю Задания 1
+
+| Учасник діаграм | Сутність у ER-моделі (Задача 1) | Статус перевірки |
+| :--- | :--- | :--- |
+| `ReaderRepository` | `READER`, `MEMBERSHIP_PLAN` | Збігається (`membership_status`, `max_active_loans`, `loan_duration_days`) |
+| `LoanRepository` | `LOAN` | Частковий збіг (див. Розходження #1 щодо статусу оплати пені) |
+| `BookCopyRepository` | `BOOK_COPY`, `BRANCH` | Збігається (`inventory_code`, `status`, зв'язок `Branch ||--o{ BookCopy`) |
+| `ReservationRepository` | `RESERVATION`, `BOOK` | Частковий збіг (див. Розходження #2 щодо `branchId` у `Reservation`) |
+| `LibrarianUI`, `LoanService`, `DB` | Службові / інфраструктурні компоненти | Допустимо (не є сутностями предметної області) |
+| `Бібліотекар` | Відсутній у ER v1.0 | Зафіксовано в Заданні 2 (персонал був у `Out of Scope` ER v1.0) |
+
+### 4.2. Звірка кроків із Gherkin (Задача 2) та перевірка `activation bars`
+
+| Сценарій | Покриття кроків Gherkin (`Given`/`When`/`Then`) | Перевірка `activation bars` |
+| :--- | :--- | :--- |
+| `SC-01` | Повне: статус `active`, перевірка просрочень/пені/ліміту, `dueDate`, `loaned`, підтвердження (+ гілка конкурентної видачі для `NFR-03`) | `UI`, `LS`, `DB` активовані до фрагментів і деактивовані після них |
+| `SC-02` | Повне: перевірки читача, `ready_for_pickup` (не прострочена), `createLoan`, `loaned`, `markFulfilled` (`UC-06`) | `UI`, `LS`, `DB` охоплюють `opt`, `RES` активується/деактивується всередині `opt` |
+| `SC-03` | Повне: відмова при `suspended`/`expired` або простроченні/пені, `Loan` не створюється, статус примірника незмінний | `UI`, `LS` активні поза `alt`; `LR` активується/деактивується всередині `else` |
+| `SC-04` | Повне: відмова при досягненні `maxActiveLoans`, без звернення до запису | `UI`, `LS` активні поза `loop`/`opt`, усі виклики збалансовані |
+| `SC-05` | Повне: відмова при `status != available` або резерві іншого читача, стан примірника незмінний | `UI`, `LS` активні поза `par`/`alt`; `RES` і `BCR` збалансовані всередині `else` |
+
+### 4.3. Топ-3 розходження між діаграмами, ER-моделлю та Gherkin
+
+| № | Розходження | Вплив | Як усунути |
 | :-: | :--- | :--- | :--- |
-| **1** | **Актор `Бібліотекар` відсутній у ER-моделі Задания 1** (персонал був винесений у `Out of Scope` у Заданні 1, але ініціює `UC-03` у Заданні 2). | Неможливо на рівні моделі даних відстежити, який саме співробітник і в якій філії оформив конкретну видачу (`Loan`). | У наступній ітерації ER-моделі (`v1.1`) додати сутність `LIBRARIAN` (`full_name`, `employee_code`) зі зв'язками `BRANCH ||--o{ LIBRARIAN` та `LIBRARIAN ||--o{ LOAN : "processes"` — або явно зафіксувати, що аудит дій персоналу ведеться в системному журналі поза доменною моделлю. |
-| **2** | **Відсутність статусу погашення пені в сутності `LOAN`** (`FR-06` і `SC-03` перевіряють наявність *непогашеної* пені, тоді як у ER-моделі v1.0 `Loan` містить лише `fine_amount` без ознаки оплати). | Після фактичної оплати пені в касі сума `fine_amount > 0` залишиться в історії видачі й продовжить хибно блокувати нові видачі читачу. | Оновити `spec.md` і `er-model.mmd` Задания 1: додати до `LOAN` атрибут `fine_status` (`enum: none, unpaid, paid`) або `fine_paid_at` (`datetime`). |
-| **3** | **Відсутність прив'язки `RESERVATION` до філії отримання (`BRANCH`)** (`SC-01`, `SC-02` і `FR-08` оперують резервом примірників «у поточній філії», але в ER-моделі v1.0 `Reservation` пов'язане лише з `Book` та `Reader`). | У мережі з кількох філій незрозуміло, у якій саме філії читач очікує готову бронь `ready_for_pickup`, що створює конфлікт при підрахунку зарезервованих примірників. | Додати в ER-модель v1.1 зв'язок `BRANCH ||--o{ RESERVATION : "pickup at"` для явного закріплення філії самовивозу. |
+| **1** | **Перевірка непогашеної пені в `LoanRepository.findActiveByReader()` (`SC-01`, `SC-03`) vs `LOAN` у Заданні 1:** метод шукає лише *активні* видачі (`returned_at IS NULL`), але неоплачена пеня може залишитися і на вже *повернутій* видачі; до того ж у `LOAN` немає ознаки оплати пені (`fine_status`). | Читач із повернутою книгою, але несплаченою пенею зможе пройти перевірку, або ж сплачена пеня хибно блокуватиме видачі. | Додати в ER-модель v1.1 атрибут `LOAN.fine_status` (`none`, `unpaid`, `paid`) і замінити виклик на `findActiveOrUnpaidByReader(readerId)`. |
+| **2** | **Фільтрація бронювань за `branchId` у `ReservationRepository` (`SC-01`, `SC-02`, `SC-05`) vs відсутність зв'язку `BRANCH` — `RESERVATION` в ER-моделі v1.0.** | У мережі з кількох філій неможливо виконати `findReadyForReader(bookId, branchId, readerId)` без посилання на філію отримання. | Оновити `spec.md` та `er-model.mmd` Задания 1: додати зв'язок `BRANCH ||--o{ RESERVATION : "pickup at"`. |
+| **3** | **Гілка конкурентної видачі (`statusUpdated == false` → `DB.rollback()`) у `SC-01` відсутня в Gherkin Задания 2:** коротка транзакція навколо запису вимагає обробки конфлікту для виконання `NFR-03`, але Gherkin Задания 2 містить лише бізнес-відмови `SC-03`–`SC-05`. | Невідповідність між технічним шляхом відкату на діаграмі `SC-01` і переліком бізнес-сценаріїв у Заданні 2. | Додати в `task-2/spec.md` сценарій `SC-06` (одночасна видача одного примірника двома бібліотекарями) та вимогу `FR-09` у EARS. |
