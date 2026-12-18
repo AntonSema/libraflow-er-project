@@ -1,0 +1,99 @@
+@startuml
+title LibraFlow — UML Component Diagram (Контур UC-03)
+skinparam componentStyle uml2
+skinparam linetype ortho
+skinparam shadowing false
+
+' === Внутрішня межа системи ===
+rectangle "LibraFlow System (Контур UC-03)" as SystemBoundary {
+
+  package "UI Layer" {
+    component [LibrarianWebUI] as UI
+  }
+
+  package "API / Backend Layer" {
+    interface "ILoanRestApi\n(REST/JSON, TLS 1.3)" as ILoanApi
+    interface "IAuthRestApi\n(REST/JSON, TLS 1.3)" as IAuthApi
+    component [RestApiGateway] as Gateway
+    Gateway -up- ILoanApi
+    Gateway -up- IAuthApi
+  }
+
+  package "Services Layer" {
+    interface "IAuthService" as IAuthSvc
+    interface "ILoanService" as ILoanSvc
+    interface "IReceiptNotification" as IReceiptNotif
+
+    component [AuthService] as AuthSvc
+    component [LoanService] as LoanSvc
+    component [ReceiptNotificationService] as ReceiptSvc
+
+    AuthSvc -up- IAuthSvc
+    LoanSvc -up- ILoanSvc
+    ReceiptSvc -up- IReceiptNotif
+  }
+
+  package "Data Access Layer" {
+    interface "IReaderRepository" as IReaderRepo
+    interface "ILoanRepository" as ILoanRepo
+    interface "IBookCopyRepository" as IBookCopyRepo
+    interface "IReservationRepository" as IResRepo
+    interface "IReceiptOutboxRepository" as IOutboxRepo
+
+    component [ReaderRepository] as ReaderRepo
+    component [LoanRepository] as LoanRepo
+    component [BookCopyRepository] as BookCopyRepo
+    component [ReservationRepository] as ResRepo
+    component [ReceiptOutboxRepository] as OutboxRepo
+
+    ReaderRepo -up- IReaderRepo
+    LoanRepo -up- ILoanRepo
+    BookCopyRepo -up- IBookCopyRepo
+    ResRepo -up- IResRepo
+    OutboxRepo -up- IOutboxRepo
+  }
+
+  package "Database Layer" {
+    interface "ISqlDataAccess" as ISql
+    interface "ITransactionManager\n(ACID)" as ITx
+    database "PostgreSQL Database\n(11 сутностей ER v1.1)" as PG
+
+    PG -up- ISql
+    PG -up- ITx
+  }
+
+  ' === Required-залежності всередині системи ===
+  UI ..> ILoanApi : requires
+  UI ..> IAuthApi : requires
+
+  Gateway ..> IAuthSvc : requires
+  Gateway ..> ILoanSvc : requires
+
+  LoanSvc ..> IReaderRepo : requires
+  LoanSvc ..> ILoanRepo : requires
+  LoanSvc ..> IBookCopyRepo : requires
+  LoanSvc ..> IResRepo : requires
+  LoanSvc ..> ITx : requires
+  LoanSvc ..> IReceiptNotif : requires
+
+  ReceiptSvc ..> IOutboxRepo : requires
+
+  ReaderRepo ..> ISql : requires
+  LoanRepo ..> ISql : requires
+  BookCopyRepo ..> ISql : requires
+  ResRepo ..> ISql : requires
+  OutboxRepo ..> ISql : requires
+}
+
+' === Зовнішні інтеграції (строго за межею системи) ===
+interface "IIdentityProvider\n(OIDC / OAuth 2.0)" as IIdP
+component [Identity Provider\n(External SSO)] as ExtIdP
+ExtIdP -left- IIdP
+
+interface "INotificationGateway\n(Email / SMS, timeout 5s)" as INotifGw
+component [Notification Gateway\n(External Provider)] as ExtNotif
+ExtNotif -left- INotifGw
+
+AuthSvc ..> IIdP : requires
+ReceiptSvc ..> INotifGw : requires
+@enduml
