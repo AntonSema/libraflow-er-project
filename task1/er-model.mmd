@@ -1,0 +1,79 @@
+erDiagram
+    MEMBERSHIP_PLAN {
+        string name "Назва тарифу (унікальна)"
+        int max_active_loans "Ліміт активних видач"
+        int loan_duration_days "Термін видачі у днях"
+        decimal annual_fee "Річний внесок"
+    }
+    READER {
+        string full_name "ПІБ читача"
+        string email "Електронна пошта (унікальна)"
+        string phone "Телефон"
+        date registered_at "Дата реєстрації"
+        enum membership_status "Статус членства"
+    }
+    PUBLISHER {
+        string name "Назва видавництва (унікальна)"
+        string city "Місто"
+        string website "Вебсайт"
+    }
+    BRANCH {
+        string name "Назва філії (унікальна)"
+        string address "Адреса"
+        string opening_hours "Години роботи"
+    }
+    LIBRARIAN {
+        string full_name "ПІБ бібліотекаря"
+        string employee_code "Табельний номер (унікальний)"
+    }
+    BOOK {
+        string title "Назва видання"
+        string isbn "ISBN (унікальний)"
+        int publication_year "Рік видання"
+        string language "Мова"
+        int page_count "Кількість сторінок"
+    }
+    BOOK_COPY {
+        string inventory_code "Інвентарний номер (унікальний)"
+        enum condition "Стан примірника"
+        string shelf_location "Полиця зберігання"
+        enum status "Статус доступності"
+        date acquired_at "Дата надходження"
+    }
+    AUTHOR {
+        string full_name "ПІБ автора"
+        int birth_year "Рік народження"
+        string country "Країна"
+    }
+    GENRE {
+        string name "Назва жанру (унікальна)"
+        string description "Опис жанру"
+    }
+    LOAN {
+        datetime borrowed_at "Дата видачі"
+        date due_date "Гранична дата повернення"
+        datetime returned_at "Фактична дата повернення"
+        int renewal_count "Кількість продовжень"
+        decimal fine_amount "Сума пені"
+        enum fine_status "Статус оплати пені"
+    }
+    RESERVATION {
+        datetime requested_at "Час створення броні"
+        datetime expires_at "Час завершення броні"
+        enum status "Статус бронювання"
+        int queue_position "Позиція у черзі"
+    }
+
+    MEMBERSHIP_PLAN ||--o{ READER : "defines terms for"
+    PUBLISHER ||--o{ BOOK : "publishes"
+    BOOK ||--|{ BOOK_COPY : "has physical copy"
+    BRANCH ||--o{ BOOK_COPY : "stores"
+    BRANCH ||--o{ LIBRARIAN : "employs"
+    BRANCH ||--o{ RESERVATION : "pickup at"
+    BOOK }|--|{ AUTHOR : "written by"
+    BOOK }o--|{ GENRE : "categorized as"
+    READER ||--o{ LOAN : "borrows via"
+    BOOK_COPY ||--o{ LOAN : "issued in"
+    LIBRARIAN ||--o{ LOAN : "processes"
+    READER ||--o{ RESERVATION : "places"
+    BOOK ||--o{ RESERVATION : "reserved via"
